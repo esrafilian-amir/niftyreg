@@ -43,11 +43,18 @@ if(GIT_FOUND)
     OUTPUT_VARIABLE ${PROJECT_NAME}_VERSION
     OUTPUT_STRIP_TRAILING_WHITESPACE)
 
-  # How many commits since last tag
-  execute_process(COMMAND ${GIT_EXECUTABLE} rev-list ${${PROJECT_NAME}_VERSION}..HEAD --count
-    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
-    OUTPUT_VARIABLE ${PROJECT_NAME}_VERSION_AHEAD
-    OUTPUT_STRIP_TRAILING_WHITESPACE)
+  if(${PROJECT_NAME}_VERSION)
+    # How many commits since last tag
+    execute_process(COMMAND ${GIT_EXECUTABLE} rev-list ${${PROJECT_NAME}_VERSION}..HEAD --count
+      WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+      OUTPUT_VARIABLE ${PROJECT_NAME}_VERSION_AHEAD
+      OUTPUT_STRIP_TRAILING_WHITESPACE)
+  else()
+    # No tag: a copy of the source without the git history, or a clone made without the tags. The version of this source is used
+    # (without it the package version file below cannot be written and the configuration stops).
+    set(${PROJECT_NAME}_VERSION "2.1.4")
+    set(${PROJECT_NAME}_VERSION_AHEAD 0)
+  endif()
 
   # Get current commit hash from git
   execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse --short HEAD

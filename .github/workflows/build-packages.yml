@@ -1,0 +1,244 @@
+name: Build NiftyReg packages (Linux, Windows and macOS)
+
+# Started by hand only (Actions tab, "Run workflow"): never by a push, a pull request or a release.
+# Builds the programs reg_aladin, reg_f3d, reg_resample and reg_transform for Linux, Windows and macOS (Apple chip and Intel) from a commit of this
+# repository, with the Python package niftyreg (a wheel for each system), and publishes them as a release called <version>. The GPU part (CUDA) is built as a plug-in that is loaded at run time:
+# the same programs use the GPU where the CUDA libraries and an NVIDIA driver are, and run on the CPU elsewhere. The recipe of the compilers and
+# of the CUDA toolkit is the one of the release workflow of the original project (release.yml).
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit, tag or branch to build (the default is master of this fork: NiftyReg v2.1.4 with the same-result fix and the Python package)"
+        required: true
+        default: "master"
+      version:
+        description: "Name of this version (the release is called <version>)"
+        required: true
+        default: "v2.1.4"
+      publish:
+        description: "Publish the zips as a release (otherwise they are only kept as artifacts of the run)"
+        type: boolean
+        default: true
+      macos:
+        description: "Also build for macOS (Apple chip and Intel). GitHub can take 15 minutes or more to find a macOS machine, so the default is off: the release does not wait for it"
+        type: boolean
+        default: false
+      cuda:
+        description: "Build the GPU part (CUDA) as a plug-in. The CPU build is the default: it is much shorter and needs no CUDA libraries. The Python wheels are always CPU-only"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  plan:
+    runs-on: ubuntu-22.04
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - name: The systems to build for (macOS only when asked)
+        id: matrix
+        env:
+          WITH_MACOS: ${{ inputs.macos }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          systems = json.loads(r'''[{"os":"ubuntu-22.04","system":"linux-x86_64","c-compiler":"gcc-12","cxx-compiler":"g++-12","use-sse":"ON","build-all-dep":"ON","cmake-extra":""},{"os":"windows-2022","system":"windows-x86_64","c-compiler":"clang-cl","cxx-compiler":"clang-cl","use-sse":"ON","build-all-dep":"ON","cmake-extra":"-G Ninja -DCMAKE_CUDA_FLAGS=\"-allow-unsupported-compiler -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH\""}]''')
+          if os.environ["WITH_MACOS"] == "true":
+              systems += json.loads(r'''[{"os":"macos-15","system":"macos-arm64","optional":true,"c-compiler":"gcc-14","cxx-compiler":"g++-14","use-sse":"OFF","build-all-dep":"OFF","cmake-extra":"-DCMAKE_C_FLAGS=\"-D__FLT_EVAL_METHOD__=0 -ffp-contract=off\" -DCMAKE_CXX_FLAGS=-ffp-contract=off"},{"os":"macos-15-intel","system":"macos-x86_64","optional":true,"c-compiler":"gcc-14","cxx-compiler":"g++-14","use-sse":"ON","build-all-dep":"OFF","cmake-extra":"-DCMAKE_C_FLAGS=-ffp-contract=off -DCMAKE_CXX_FLAGS=-ffp-contract=off"}]''')
+          print("matrix=" + json.dumps(systems))
+          PY
+
+  build:
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.optional == true }}        # a macOS build that fails (or that GitHub has no machine for) does not stop the release
+    strategy:
+      fail-fast: false              # a failure on one system does not stop the other ones
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      NR_VERSION: ${{ inputs.version }}
+      NR_CUDA: ${{ inputs.cuda && 'ON' || 'OFF' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+
+      - name: Give the build its version (NiftyReg takes it from a git tag)
+        shell: bash
+        run: git -c user.name=ci -c user.email=ci@invalid tag -f "$NR_VERSION"
+
+      - name: Setup the Visual Studio environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: No GPU part on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: echo "NR_CUDA=OFF" >> "$GITHUB_ENV"
+
+      - name: Install the CUDA toolkit
+        if: inputs.cuda && runner.os != 'macOS'
+        uses: Jimver/cuda-toolkit@master
+        with:
+          cuda: '11.8.0'
+          method: network
+          use-github-cache: false
+          use-local-cache: false
+
+      - name: Configure
+        shell: bash
+        run: |
+          cmake -S . -B build \
+                -DCMAKE_C_COMPILER=${{ matrix.c-compiler }} \
+                -DCMAKE_CXX_COMPILER=${{ matrix.cxx-compiler }} \
+                -DCMAKE_BUILD_TYPE=Release \
+                -DBUILD_ALL_DEP=${{ matrix.build-all-dep }} \
+                -DCHECK_GPU=OFF \
+                -DUSE_CUDA=$NR_CUDA -DUSE_CUDA_PLUGIN=$NR_CUDA \
+                -DUSE_OPENCL=OFF \
+                -DUSE_OPENMP=ON -DUSE_SSE=${{ matrix.use-sse }} \
+                -DBUILD_TESTING=OFF \
+                ${{ matrix.cmake-extra }}
+
+      - name: Build
+        shell: bash
+        run: cmake --build build --config Release --parallel
+
+      - name: Package
+        shell: bash
+        env:
+          CC_FOR_LIBS: ${{ matrix.c-compiler }}
+        run: |
+          NAME="niftyreg-${NR_VERSION#v}-${{ matrix.system }}"
+          mkdir -p "$NAME"
+          EXT=""; if [ "$RUNNER_OS" = "Windows" ]; then EXT=".exe"; fi
+          for tool in reg_aladin reg_f3d reg_resample reg_transform; do
+            cp "build/reg-apps/$tool$EXT" "$NAME/"
+          done
+          cp LICENSE.txt "$NAME/"
+          if [ "$NR_CUDA" = "ON" ]; then                                                   # the GPU plug-in, loaded at run time from the folder of the programs
+            if [ "$RUNNER_OS" = "Windows" ]; then cp build/reg-lib/cuda/niftyreg_cuda.dll "$NAME/"; else cp build/reg-lib/cuda/libniftyreg_cuda.so "$NAME/"; fi
+          fi
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp "C:/Program Files/LLVM/bin/libomp.dll" "$NAME/libomp140.x86_64.dll"      # the OpenMP library of the compiler, next to the programs
+          fi
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            bash .github/bundle_macos.sh "$NAME"                                          # the libraries of gcc into the folder, then signed
+          fi
+          {
+            echo "NiftyReg $NR_VERSION (commit $(git rev-parse HEAD)): reg_aladin, reg_f3d, reg_resample, reg_transform for ${{ matrix.system }}."
+            echo "Built from the source of ${{ github.repository }} by the workflow Build NiftyReg packages, on a ${{ matrix.os }} runner, with the GPU part as a plug-in: $NR_CUDA (ON: it needs the CUDA libraries and an NVIDIA driver to use the GPU, otherwise it runs on the CPU)."
+            echo "NiftyReg is made by the NiftyReg developers (University College London and others) and is free software under the BSD"
+            echo "3-clause licence (LICENSE.txt). Original project: https://github.com/KCL-BMEIS/niftyreg"
+            echo "Use: unpack, and run the programs from this folder (or put it on the PATH)."
+          } > "$NAME/README.txt"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            powershell -Command "Compress-Archive -Path '$NAME' -DestinationPath '$NAME.zip'"
+            echo "ASSET=$NAME.zip" >> "$GITHUB_ENV"
+          else
+            tar czf "$NAME.tar.gz" "$NAME"
+            echo "ASSET=$NAME.tar.gz" >> "$GITHUB_ENV"
+          fi
+
+      - name: Same-result check (one rigid registration of a synthetic pair)
+        shell: bash
+        run: |
+          PY=$(command -v python3 || command -v python)
+          "$PY" .github/same_result_check.py "niftyreg-${NR_VERSION#v}-${{ matrix.system }}" "check-${{ matrix.system }}.txt"
+
+      - name: Python wheel (pip install niftyreg), CPU build
+        shell: bash
+        run: |
+          NAME="niftyreg-${NR_VERSION#v}-${{ matrix.system }}"
+          if [ "$RUNNER_OS" = "Windows" ]; then PLAT=win_amd64
+          elif [ "$RUNNER_OS" = "macOS" ]; then
+            ARCH=$(uname -m)                                                              # arm64 or x86_64
+            MIN=$(for f in "$NAME"/*; do otool -l "$f" 2>/dev/null | awk '/LC_BUILD_VERSION/{b=1} b && /minos/{print $2; b=0} /LC_VERSION_MIN_MACOSX/{v=1} v && /version/{print $2; v=0}'; done | cut -d. -f1 | sort -n | tail -1)
+            if [ -z "$MIN" ] || [ "$MIN" -lt 11 ]; then MIN=11; fi
+            PLAT="macosx_${MIN}_0_${ARCH}"
+          else PLAT=manylinux_2_35_x86_64; fi
+          echo "Wheel platform: $PLAT"
+          PY=$(command -v python3 || command -v python)
+          "$PY" python/make_wheel.py --programs "niftyreg-${NR_VERSION#v}-${{ matrix.system }}" --platform "$PLAT" --version "${NR_VERSION#v}" --out wheels
+          ls -l wheels
+
+      - name: Checksum
+        shell: bash
+        run: |
+          if command -v sha256sum >/dev/null; then sha256sum "$ASSET" > "$ASSET.sha256"; elif command -v shasum >/dev/null; then shasum -a 256 "$ASSET" > "$ASSET.sha256"; else powershell -Command "(Get-FileHash '$ASSET' -Algorithm SHA256).Hash.ToLower() + '  $ASSET' | Out-File -Encoding ascii '$ASSET.sha256'"; fi
+          cat "$ASSET.sha256"
+
+      - name: Keep the package as an artifact of the run
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.system }}
+          path: |
+            ${{ env.ASSET }}
+            ${{ env.ASSET }}.sha256
+            wheels/*.whl
+            check-${{ matrix.system }}.txt
+
+  release:
+    needs: build
+    if: ${{ !cancelled() && inputs.publish }}      # also when a macOS build failed: the guard below needs Linux and Windows
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Check that Linux and Windows are there
+        shell: bash
+        run: |
+          ls -l packages packages/wheels 2>/dev/null || true
+          for f in packages/niftyreg-*-linux-x86_64.tar.gz packages/niftyreg-*-windows-x86_64.zip packages/wheels/niftyreg-*-manylinux_*_x86_64.whl packages/wheels/niftyreg-*-win_amd64.whl; do
+            if [ ! -f "$f" ]; then echo "::error::missing $f: the release is not published"; exit 1; fi
+          done
+          for m in packages/niftyreg-*-macos-*.tar.gz; do [ -f "$m" ] && echo "::notice::macOS package: $m"; done || true
+
+      - name: Compare the same-result checks of the systems
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, os
+          files = sorted(glob.glob("packages/check-*.txt"))
+          data = {}
+          for f in files:
+              lines = open(f).read().split("\n")
+              name = os.path.basename(f)[len("check-"):-len(".txt")]
+              data[name] = {"inputs": lines[0], "matrix": [[float(v) for v in l.split()] for l in lines[1:5]], "image": lines[5]}
+          names = sorted(data, key=lambda n: (n != "linux-x86_64", n))
+          ref = names[0] if names else None
+          for n in names[1:]:
+              a, b = data[ref], data[n]
+              if a["inputs"] != b["inputs"]:
+                  print(f"::error::{n}: the synthetic images differ from those of {ref} (the check itself is not the same)")
+                  continue
+              diff = max(abs(x - y) for r1, r2 in zip(a["matrix"], b["matrix"]) for x, y in zip(r1, r2))
+              if diff == 0 and a["image"] == b["image"]:
+                  print(f"::notice::{n}: the matrix and the resampled image are identical to those of {ref}")
+              else:
+                  print(f"::warning::{n}: differs from {ref}: largest difference in the matrix {diff}; resampled image {'identical' if a['image'] == b['image'] else 'different'}")
+          print("::notice::checked: " + ", ".join(names))
+          for f in files:
+              os.remove(f)
+          PY
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version }}
+          name: "NiftyReg ${{ inputs.version }} (CPU)"
+          target_commitish: ${{ github.sha }}
+          body: |
+            NiftyReg ${{ inputs.version }}: the programs reg_aladin, reg_f3d, reg_resample and reg_transform, and the Python package niftyreg (a wheel for each system). The GPU part (CUDA) is a plug-in
+            next to the programs: with the CUDA libraries and an NVIDIA driver the programs use the GPU, otherwise they run on the CPU.
+            Source commit: ${{ inputs.ref }}. Licence: BSD 3-clause (in every package). The SHA-256 of each file is in the file next to it.
+          files: |
+            packages/*
+            packages/wheels/*

@@ -12,12 +12,9 @@
 name: "CodeQL Advanced"
 
 on:
-  push:
-    branches: [ "master" ]
-  pull_request:
-    branches: [ "master" ]
-  schedule:
-    - cron: '41 15 * * 5'
+  # This fork runs these checks by hand only (Actions tab, Run workflow). The original project starts them on every push
+  # and pull request; here they would only fail, because this fork has no version tags (the build reads its version from a tag).
+  workflow_dispatch:
 
 jobs:
   analyze:

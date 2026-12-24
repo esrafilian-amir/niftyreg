@@ -1,0 +1,18 @@
+Third-party code compiled into the NiftyReg programs of this package
+=====================================================================
+
+NiftyReg itself: BSD 3-clause licence (LICENSE.txt). Copyright (c) 2009-2018 University College London, (c) 2018 NiftyReg Developers.
+
+The programs also contain the following code, which comes with the source of NiftyReg (folders of the repository named in brackets):
+
+- zlib (reg-io/zlib): the zlib licence, a permissive licence. Copyright Jean-loup Gailly and Mark Adler.
+- libpng (reg-io/png/lpng): the PNG Reference Library License version 2, a permissive licence. Copyright The PNG Reference Library Authors.
+- NIfTI C library (reg-io/niftilib, reg-io/znzlib): written at the NIfTI Data Format Working Group; its source files state that it is in the public domain.
+- Eigen (third-party/Eigen): Mozilla Public License 2.0. The source of Eigen is in the repository named below, as the licence asks.
+- RNifti headers (reg-io/RNifti): the files carry no licence text. They are taken from the R package RNifti by Jon Clayden; the licence of that package is not
+  restated in the NiftyReg repository.
+
+Not compiled into these programs: NrrdIO (option USE_NRRD is off), the GPU plug-in (CUDA).
+Libraries of the system that the programs use but that are not part of the package: the C and C++ runtimes and the OpenMP runtime of the compiler.
+
+Source of this build: https://github.com/esrafilian-amir/niftyreg  (fork of https://github.com/KCL-BMEIS/niftyreg)

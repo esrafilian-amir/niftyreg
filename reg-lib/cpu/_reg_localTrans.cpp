@@ -1295,20 +1295,13 @@ void reg_cubic_spline_getDeformationField3D(nifti_image *splineControlPoint,
                                                     tempZ = _mm_add_ps(_mm_mul_ps(val.m, zControlPointCoordinates.m[coord]), tempZ);
                                                 }
                                                 // The values stored in SSE variables are transferred to normal float
-#ifdef __SSE3__
-                                                val.m = _mm_hadd_ps(tempX, tempY);
-                                                val.m = _mm_hadd_ps(val.m, tempZ);
-                                                real[0] = val.f[0];
-                                                real[1] = val.f[1];
-                                                real[2] = val.f[2] + val.f[3];
-#else
+                                                // Lanes added one after another with every compiler (see _reg_tools.cpp: _mm_hadd_ps changes the rounding)
                                                 val.m = tempX;
                                                 real[0] = val.f[0] + val.f[1] + val.f[2] + val.f[3];
                                                 val.m = tempY;
                                                 real[1] = val.f[0] + val.f[1] + val.f[2] + val.f[3];
                                                 val.m = tempZ;
                                                 real[2] = val.f[0] + val.f[1] + val.f[2] + val.f[3];
-#endif
 #else // USE_SSE
                                                 real[0] = real[1] = real[2] = 0;
                                                 for (coord = 0; coord < 64; ++coord) {

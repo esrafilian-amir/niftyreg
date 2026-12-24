@@ -65,6 +65,25 @@ If you are planning to use any of our research, we would be grateful if you
 would be kind enough to cite reference(s) 2 (rigid or affine) and/or
 4 (non-rigid).
 
+### PYTHON PACKAGE
+
+The programs `reg_aladin`, `reg_f3d`, `reg_resample` and `reg_transform` are also available as the Python package `niftyreg` (CPU build, Linux, Windows and
+macOS). Install the wheel of your system from the [releases](https://github.com/esrafilian-amir/niftyreg/releases) of this fork:
+
+```
+pip install https://github.com/esrafilian-amir/niftyreg/releases/download/v2.1.4/niftyreg-2.1.4-py3-none-win_amd64.whl
+pip install https://github.com/esrafilian-amir/niftyreg/releases/download/v2.1.4/niftyreg-2.1.4-py3-none-manylinux_2_35_x86_64.whl
+```
+
+```python
+import niftyreg
+matrix = niftyreg.aladin("ref.nii.gz", "flo.nii.gz", "affine.txt", rigid=True)      # reg_aladin, returns the 4 x 4 matrix
+niftyreg.f3d("ref.nii.gz", "flo.nii.gz", "result.nii.gz", "cpp.nii.gz", spacing=-10)  # reg_f3d
+niftyreg.resample("ref.nii.gz", "flo.nii.gz", "result.nii.gz", transform="affine.txt", interpolation=0)
+```
+
+The programs are also commands in the Python environment. More in `python/README.md`.
+
 ### REFERENCES
 
 [1] Ourselin, et al. (2001). Reconstructing a 3D structure from serial

@@ -1101,15 +1101,12 @@ void reg_tools_kernelConvolution(nifti_image *image,
                                         intensity_sum_sse.m = _mm_add_ps(_mm_mul_ps(kernel_sse, intensity_sse), intensity_sum_sse.m);
                                         density_sum_sse.m = _mm_add_ps(_mm_mul_ps(kernel_sse, density_sse), density_sum_sse.m);
                                     }
-#ifdef __SSE3__
-                                    intensity_sum_sse.m = _mm_hadd_ps(intensity_sum_sse.m, density_sum_sse.m);
-                                    intensity_sum_sse.m = _mm_hadd_ps(intensity_sum_sse.m, intensity_sum_sse.m);
-                                    intensitySum = intensity_sum_sse.f[0];
-                                    densitySum = intensity_sum_sse.f[1];
-#else
+                                    // The four lanes are added one after another, with every compiler and flag set. A horizontal add
+                                    // (_mm_hadd_ps, used when __SSE3__ is defined) adds them in another order, which changes the last bits of
+                                    // the float sums, so a Windows (MSVC) and a Linux (GCC -msse3) build gave different image pyramids, and
+                                    // block matching then amplified that into rigid matrices up to about 1 degree and 1 mm apart.
                                     intensitySum = intensity_sum_sse.f[0] + intensity_sum_sse.f[1] + intensity_sum_sse.f[2] + intensity_sum_sse.f[3];
                                     densitySum = density_sum_sse.f[0] + density_sum_sse.f[1] + density_sum_sse.f[2] + density_sum_sse.f[3];
-#endif
                                     while (k < shiftPst) {
                                         kernelValue = *kernelPtr++;
                                         intensitySum += kernelValue * bufferIntensity[k];
